@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# A new checkout has an all-zero previous HEAD.
+case "${1:-}" in
+    ''|*[!0]*) exit 0 ;;
+esac
+[[ ${3:-} == 1 ]] || exit 0
+
+destination=$(git rev-parse --show-toplevel)
+IFS= read -r -d '' primary_record < <(git worktree list --porcelain -z)
+source_root=${primary_record#worktree }
+[[ $source_root != "$destination" ]] || exit 0
+
+copy_private_path() {
+    local relative=$1
+    local ignore_path=${2:-$relative}
+    local source="$source_root/$relative"
+    local target="$destination/$relative"
+
+    [[ -e $source && ! -e $target && ! -L $target ]] || return 0
+    if ! git -C "$destination" check-ignore -q -- "$ignore_path"; then
+        printf 'Worktree setup skipped %s because Git does not ignore it here.\n' "$relative" >&2
+        return 0
+    fi
+
+    mkdir -p -- "${target%/*}"
+    cp -a --no-clobber -- "$source" "$target"
+}
+
+copy_private_path AGENTS.override.md
+copy_private_path CLAUDE.local.md
+copy_private_path opencode.jsonc
+
+[[ ! -L "$destination/.agents" && ! -L "$destination/.agents/skills" ]] || exit 0
+for skill in "$source_root"/.agents/skills/go-stack "$source_root"/.agents/skills/golang-*; do
+    [[ -f "$skill/SKILL.md" && ! -L $skill ]] || continue
+    relative=".agents/skills/${skill##*/}"
+    copy_private_path "$relative" "$relative/"
+done
