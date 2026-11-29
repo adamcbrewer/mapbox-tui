@@ -1,6 +1,6 @@
 # Go style
 
-Use [samber's Go code-style skill](https://www.skills.sh/samber/cc-skills-golang/golang-code-style)
+Use [the vendored Go code-style skill](../.agents/skills/golang-code-style/SKILL.md)
 for clarity decisions and `gofmt` for formatting. Apply changes to the code being
 worked on; preserve observable behaviour and CLI/MCP contracts.
 

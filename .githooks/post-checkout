@@ -24,7 +24,7 @@ copy_private_path() {
         return 0
     fi
 
-    cp -a --no-clobber -- "$source" "$target"
+    cp -a -n -- "$source" "$target"
 }
 
 copy_private_path AGENTS.override.md

@@ -90,6 +90,11 @@ git config --local core.hooksPath .githooks
 If you already have hooks, add the bundled commands to them. Restore the previous
 `core.hooksPath` value or unset it to disable this setup.
 
+The `post-checkout` hook copies private agent overrides from the main checkout
+into new worktrees when their paths are ignored. If you use `opencode.jsonc` as
+a private override, add `/opencode.jsonc` to the repository's local Git exclude
+file (`git rev-parse --git-path info/exclude`).
+
 Before merging, pass all three CI checks and resolve review conversations.
 
 Follow the [PR-title convention](../CONTRIBUTING.md#pull-request-titles) and pass
