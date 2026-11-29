@@ -17,3 +17,5 @@
 *.pem
 *.key
 __pycache__/
+/AGENTS.override.md
+/CLAUDE.local.md
