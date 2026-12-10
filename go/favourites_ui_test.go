@@ -308,7 +308,7 @@ func deliverFavouriteSearchCommands(m *viewer, cmd tea.Cmd) {
 		for _, child := range msg {
 			deliverFavouriteSearchCommands(m, child)
 		}
-	case placeSearchReady, placeSearchResult, favouriteSearchResult:
+	case placeSearchReady, placeSearchResult, favouriteLookupResult:
 		_, next := m.Update(msg)
 		deliverFavouriteSearchCommands(m, next)
 	}
@@ -324,6 +324,13 @@ func TestFavouritesSearchLocationsRequireResultSelection(t *testing.T) {
 	m.runCommand("save-favourite")
 	if m.ui.dialog == dialogFavouriteName || !strings.Contains(m.ui.notice, notice) {
 		t.Fatal("selected provider result could be saved", m.ui.notice)
+	}
+	temporary := placeLocation{Name: "Newport, Wales", Lon: -2.99, Lat: 51.58, Source: placeSourceMapboxTemporary, ProviderID: "newport-wales", Attribution: "© Mapbox"}
+	m.openDialog(dialogSearch)
+	m.applyPlaceLocation(temporary)
+	m.runCommand("save-favourite")
+	if m.ui.dialog == dialogFavouriteName || !strings.Contains(m.ui.notice, notice) {
+		t.Fatal("resolved temporary geocoding result could be saved as coordinates", m.ui.notice)
 	}
 	m.openDialog(dialogSearch)
 	m.Update(tea.KeyPressMsg{Code: 'm', Mod: tea.ModAlt})
@@ -485,7 +492,7 @@ func TestSearchFeedbackAndAttributionLayout(t *testing.T) {
 			}
 			m.rebuild()
 			screen := ansi.Strip(m.content)
-			feedbackAt, resultAt := strings.Index(screen, "Favourite saved"), strings.Index(screen, "Hinton Blewett")
+			feedbackAt, resultAt := strings.Index(screen, "Favourite saved"), strings.Index(screen, "Newport, Wales")
 			if feedbackAt < 0 || resultAt < 0 || feedbackAt < resultAt {
 				t.Fatal("feedback is missing or above results", screen)
 			}

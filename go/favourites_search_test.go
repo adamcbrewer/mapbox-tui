@@ -2,29 +2,32 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 func prepareFavouriteSearch(t *testing.T, m *viewer) {
 	t.Helper()
 	m.openDialog(dialogSearch)
-	m.ui.search.SetValue("hinton blew")
+	m.ui.search.SetValue("Newport, Wales")
+	m.planner.sessionStarted = time.Now()
 	m.planner.suggestions = []placeSuggestion{
 		{ID: "other-id", Label: "Other place", Type: "place"},
-		{ID: "village-id", Label: "Hinton Blewett", Type: "place"},
+		{ID: "newport-wales", Label: "Newport, Wales, United Kingdom", Type: "place"},
 	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 }
 
-func TestSaveHighlightedSearchFavourite(t *testing.T) {
+func TestSaveSearchFavouriteDialogAndNoLookupOnSave(t *testing.T) {
 	for _, size := range [][2]int{{120, 40}, {70, 18}, {30, 12}} {
 		for _, ascii := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%dx%d/ascii=%v", size[0], size[1], ascii), func(t *testing.T) {
@@ -34,189 +37,347 @@ func TestSaveHighlightedSearchFavourite(t *testing.T) {
 				m.settings.ASCII = ascii
 				m.places.token = "test-token"
 				var requests int
-				m.places.client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+				m.places.client.Transport = fakeTransport(func(*http.Request) (*http.Response, error) {
 					requests++
-					if r.URL.Query().Get("q") != "village-id" || r.URL.Query().Has("permanent") {
-						t.Fatal("Alt-S did not request the selected result using the default geocoding mode")
-					}
 					return locationResponse(geocodedPlaceFixture), nil
 				})
 				prepareFavouriteSearch(t, m)
 				camera := m.camera
-				_, save := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
-				if save == nil || !m.planner.savingFavourite {
-					t.Fatal("Alt-S still demands coordinates", m.ui.notice)
+				m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
+				if m.ui.dialog != dialogFavouriteSearch {
+					t.Fatalf("Alt-S did not open Save search dialog: got %v, notice=%q", m.ui.dialog, m.ui.notice)
 				}
-				_, duplicate := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
-				if duplicate != nil || m.ui.feedback != "Saving favourite..." {
-					t.Fatal("repeated save started a second request or cleared progress")
+				if m.favourites.queryInput.Value() != "Newport, Wales" {
+					t.Fatalf("query not prefilled from typed input: %q", m.favourites.queryInput.Value())
 				}
-				m.Update(save())
-				if m.ui.dialog != dialogSearch || m.ui.search.Value() != "hinton blew" || m.planner.result != 1 {
-					t.Fatal("save lost the query or selected result")
+				if m.favourites.preview != "Newport, Wales, United Kingdom" {
+					t.Fatalf("preview did not show selected match: %q", m.favourites.preview)
+				}
+				m.rebuild()
+				plain := ansi.Strip(m.content)
+				if !strings.Contains(plain, "Save search") {
+					t.Fatalf("Save search title missing:\n%s", plain)
+				}
+				if lipgloss.Width(m.content) > size[0] || lipgloss.Height(m.content) > size[1] {
+					t.Fatalf("Save search dialog overflowed %dx%d", size[0], size[1])
+				}
+				m.ui.search.SetValue("Weekend trip")
+				m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+				if requests != 0 {
+					t.Fatalf("saving search favourite made %d network requests", requests)
+				}
+				if m.ui.dialog != dialogSearch || m.ui.search.Value() != "Newport, Wales" || m.planner.result != 1 {
+					t.Fatalf("save lost search context: dialog=%v query=%q result=%d", m.ui.dialog, m.ui.search.Value(), m.planner.result)
 				}
 				if m.camera != camera || len(m.workspace.documents) != 0 {
 					t.Fatal("saving navigated the map or changed the workspace")
 				}
-				m.rebuild()
-				marker := "★ Hinton Blewett"
-				if ascii {
-					marker = "* Hinton Blewett"
-				}
-				if !strings.Contains(ansi.Strip(m.content), marker) {
-					t.Fatal("saved result has no visible star", ansi.Strip(m.content))
-				}
 				store, _ := localFavouriteStore()
-				entries, err := store.read()
-				if err != nil || len(entries) != 1 {
-					t.Fatal("selected result was not persisted", entries, err)
+				raw, err := os.ReadFile(store.path)
+				if err != nil {
+					t.Fatal(err)
 				}
-				if entries[0].ProviderID != "village-id" || entries[0].Source != placeSourceMapboxTemporary {
-					t.Fatal("selected result was not persisted", entries, err)
+				var file struct {
+					Favourites []map[string]any `json:"favourites"`
 				}
-				fresh := journeyViewer(t)
-				fresh.runCommand("favourites")
-				if !strings.Contains(fresh.journeyCredits(), "© Mapbox") {
-					t.Fatal("offline favourites picker lost attribution")
+				if err := json.Unmarshal(raw, &file); err != nil || len(file.Favourites) != 1 {
+					t.Fatalf("unexpected saved JSON: %s (%v)", string(raw), err)
 				}
-				fresh.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-				if fresh.searchLocation == nil || *fresh.searchLocation != entries[0].location() {
-					t.Fatal("offline restart lost the saved location or its attribution")
+				entry := file.Favourites[0]
+				if entry["name"] != "Weekend trip" || entry["query"] != "Newport, Wales" || entry["source"] != "search" {
+					t.Fatalf("unexpected saved search entry: %v", entry)
 				}
-				_, remove := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
-				if remove != nil || requests != 1 || m.ui.feedback != "Favourite removed" {
-					t.Fatal("toggling off fetched the place again or failed", requests, m.ui.notice)
-				}
-				entries, err = store.read()
-				if err != nil || len(entries) != 0 {
-					t.Fatal("toggle did not remove persisted favourite", entries, err)
-				}
-				m.rebuild()
-				if strings.Contains(ansi.Strip(m.content), marker) {
-					t.Fatal("removed favourite retained its star")
-				}
-				_, saveAgain := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
-				if saveAgain == nil {
-					t.Fatal("could not toggle the favourite on again", m.ui.notice)
-				}
-				m.Update(saveAgain())
-				entries, err = store.read()
-				if err != nil || len(entries) != 1 || requests != 2 {
-					t.Fatal("toggle-on did not save exactly one favourite", entries, err, requests)
+				for _, forbidden := range []string{"longitude", "latitude", "provider_id", "attribution"} {
+					if _, exists := entry[forbidden]; exists {
+						t.Fatalf("saved search stored forbidden field %q: %v", forbidden, entry)
+					}
 				}
 			})
 		}
 	}
 }
 
-func TestSaveSearchFavouriteRejectsCancelledAndFailedLookups(t *testing.T) {
-	for _, scenario := range []string{
-		"close", "new query", "reopen", "commands", "favourites", "HTTP failure", "broken store", "venue",
-	} {
-		t.Run(scenario, func(t *testing.T) {
+func TestSaveSearchFavouriteDefaultsNameToQueryAndAllowsQueryEdit(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := journeyViewer(t)
+	m.places.token = "test-token"
+	prepareFavouriteSearch(t, m)
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
+	// Switch to query field with Tab and edit query.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.favourites.searchField != 1 {
+		t.Fatal("Tab did not focus query field")
+	}
+	m.favourites.queryInput.SetValue("Hinton Blewett, Somerset")
+	// Leave Name empty so it defaults to the edited query.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	store, _ := localFavouriteStore()
+	entries, err := store.read()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("failed to save default-named search: %v (%v)", entries, err)
+	}
+	if entries[0].Name != "Hinton Blewett, Somerset" || entries[0].Query != "Hinton Blewett, Somerset" {
+		t.Fatalf("blank name did not default to edited query: %+v", entries[0])
+	}
+}
+
+func TestSaveSearchFavouriteRejectsNamedVenuesWithoutLookup(t *testing.T) {
+	for _, kind := range []string{"poi", "category"} {
+		t.Run(kind, func(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 			m := journeyViewer(t)
-			m.places.token = "token"
-			var requestContext context.Context
-			m.places.client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
-				requestContext = r.Context()
-				response := locationResponse(geocodedPlaceFixture)
-				if scenario == "HTTP failure" {
-					response.StatusCode = http.StatusForbidden
-				}
-				return response, nil
+			m.places.token = "test-token"
+			var requests int
+			m.places.client.Transport = fakeTransport(func(*http.Request) (*http.Response, error) {
+				requests++
+				return locationResponse(geocodedPlaceFixture), nil
 			})
-			prepareFavouriteSearch(t, m)
-			if scenario == "venue" {
-				m.planner.suggestions[1].Type = "poi"
-			}
-			_, save := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
-			if scenario == "venue" {
-				if save != nil || !strings.Contains(m.ui.notice, "named venues") {
-					t.Fatal("venue was fetched or had a misleading coordinate prompt", m.ui.notice)
-				}
-				return
-			}
-			result := save()
-			switch scenario {
-			case "close":
-				m.closeDialog()
-			case "new query":
-				m.Update(tea.PasteMsg{Content: "new"})
-			case "reopen":
-				m.openDialog(dialogSearch)
-			case "commands":
-				m.Update(tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl})
-			case "favourites":
-				m.Update(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
-				_, back := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-				deliverFavouriteSearchCommands(m, back)
-				if m.planner.savingFavourite || m.planner.searchBusy || m.ui.feedback != "" {
-					t.Fatal("returning from favourites revived the cancelled save")
-				}
-			case "broken store":
-				store, _ := localFavouriteStore()
-				writeBrokenFavouriteFile(t, store.path)
-			}
-			m.Update(result)
-			store, _ := localFavouriteStore()
-			entries, err := store.read()
-			if scenario == "broken store" {
-				if err == nil || m.ui.feedback == "Favourite saved" {
-					t.Fatal("failed save was reported as successful")
-				}
-				return
-			}
-			if err != nil || len(entries) != 0 || m.savedSearchFavourite("village-id") {
-				t.Fatal("cancelled/failed lookup saved a favourite", entries, err)
-			}
-			if requestContext.Err() == nil {
-				t.Fatal("completed or abandoned lookup context was not cancelled")
+			m.openDialog(dialogSearch)
+			m.ui.search.SetValue("coffee")
+			m.planner.suggestions = []placeSuggestion{{ID: "poi-id", Label: "Coffee House", Type: kind}}
+			m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
+			if m.ui.dialog != dialogSearch || requests != 0 || !strings.Contains(m.ui.notice, "named venues") {
+				t.Fatalf("venue was not rejected before lookup: dialog=%v requests=%d notice=%q", m.ui.dialog, requests, m.ui.notice)
 			}
 		})
 	}
 }
 
-func writeBrokenFavouriteFile(t *testing.T, path string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		t.Fatal(err)
+func TestFavouritesListShowsOnlineMarkerAndOfflineSelectionLeavesStateAlone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, _ := localFavouriteStore()
+	saved := newSearchFavourite("Weekend trip", "Newport, Wales")
+	coord := newFavourite("Home", placeLocation{Lon: -0.1, Lat: 51.5, Source: placeSourceCoordinates})
+	for _, entry := range []favourite{saved, coord} {
+		if err := store.change(nil, &entry); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(path, []byte("broken JSON"), 0600); err != nil {
-		t.Fatal(err)
+	m := journeyViewer(t)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.preferences.Offline = true
+	m.places.token = ""
+	var requests int
+	m.places.client.Transport = fakeTransport(func(*http.Request) (*http.Response, error) {
+		requests++
+		return locationResponse(geocodedPlaceFixture), nil
+	})
+	camera := m.camera
+	m.runCommand("favourites")
+	if requests != 0 {
+		t.Fatalf("opening favourites made %d lookups", requests)
+	}
+	m.rebuild()
+	plain := ansi.Strip(m.content)
+	if !strings.Contains(plain, "Weekend trip") || !strings.Contains(plain, "online") {
+		t.Fatalf("search favourite missing name or online marker:\n%s", plain)
+	}
+	if strings.Contains(m.journeyCredits(), "© Mapbox") {
+		t.Fatal("offline search favourite should not display Mapbox credits before lookup")
+	}
+	// Selecting search favourite offline shows notice and leaves map unchanged.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if requests != 0 || m.camera != camera || m.ui.dialog != dialogFavourites || !strings.Contains(m.ui.notice, "offline") {
+		t.Fatalf("offline search favourite selection behaved unexpectedly: requests=%d dialog=%v notice=%q", requests, m.ui.dialog, m.ui.notice)
+	}
+	// Selecting coordinate favourite offline still works without a lookup.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if requests != 0 || m.ui.dialog != dialogNone || m.searchName != "Home" {
+		t.Fatalf("coordinate favourite failed offline: requests=%d dialog=%v searchName=%q", requests, m.ui.dialog, m.searchName)
 	}
 }
 
-func TestSavedSearchStarSurvivesRenameAndReopen(t *testing.T) {
+func TestSelectSearchFavouriteClearMatchMovesMapAndDoesNotCache(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	store, _ := localFavouriteStore()
-	entry := newFavourite("Home", placeLocation{
-		Name: "Hinton Blewett", Lon: -2.54, Lat: 51.31,
-		Source: placeSourceMapboxPermanent, ProviderID: "village-id", Attribution: "© Mapbox",
+	saved := newSearchFavourite("Village", "Hinton Blewett")
+	if err := store.change(nil, &saved); err != nil {
+		t.Fatal(err)
+	}
+	m := journeyViewer(t)
+	m.places.token = "test-token"
+	var requests int
+	m.places.client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.Query().Get("q") != "Hinton Blewett" || r.URL.Query().Get("autocomplete") != "false" || r.URL.Query().Has("proximity") {
+			t.Fatalf("unexpected lookup request: %s", r.URL.RawQuery)
+		}
+		return locationResponse(geocodedPlaceFixture), nil
 	})
-	if err := store.change(nil, &entry); err != nil {
+	for attempt := 1; attempt <= 2; attempt++ {
+		m.runCommand("favourites")
+		_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if !m.favourites.lookupBusy {
+			t.Fatal("selecting search favourite did not enter lookup state")
+		}
+		deliverFavouriteSearchCommands(m, cmd)
+		if requests != attempt {
+			t.Fatalf("attempt %d: expected %d fresh lookup requests, got %d", attempt, attempt, requests)
+		}
+		if m.ui.dialog != dialogNone || m.searchPosition == nil || m.searchPosition.Y != 51.31 || m.searchPosition.X != -2.54 {
+			t.Fatalf("clear match did not move map pin: dialog=%v pos=%v", m.ui.dialog, m.searchPosition)
+		}
+		if m.searchCredit != "© Mapbox" {
+			t.Fatalf("resolved pin lost attribution: %q", m.searchCredit)
+		}
+	}
+	entries, err := store.read()
+	if err != nil || len(entries) != 1 || entries[0].Lon != 0 || entries[0].Lat != 0 || entries[0].ProviderID != "" {
+		t.Fatalf("lookup mutated stored favourite: %+v (%v)", entries, err)
+	}
+}
+
+func TestSelectSearchFavouriteMultipleMatchesDisambiguatesForJourneyStop(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, _ := localFavouriteStore()
+	saved := newSearchFavourite("Weekend trip", "Newport")
+	if err := store.change(nil, &saved); err != nil {
+		t.Fatal(err)
+	}
+	m := journeyViewer(t)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.places.token = "test-token"
+	m.places.client.Transport = fakeTransport(func(*http.Request) (*http.Response, error) {
+		return locationResponse(geocodedMultiFixture), nil
+	})
+	m.openJourney()
+	m.editJourneyLocation(0)
+	m.Update(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	deliverFavouriteSearchCommands(m, cmd)
+	if m.ui.dialog != dialogFavouriteMatches || len(m.favourites.matches) != 2 {
+		t.Fatalf("multiple matches did not open disambiguation picker: dialog=%v matches=%d", m.ui.dialog, len(m.favourites.matches))
+	}
+	if !strings.Contains(m.journeyCredits(), "© Mapbox") {
+		t.Fatal("disambiguation picker missing Mapbox attribution")
+	}
+	// Choose the second match (Newport, Isle of Wight).
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	j, err := m.workspace.journey(m.planner.ref)
+	if err != nil || m.ui.dialog != dialogJourney || j.Stops[0].Location == nil {
+		t.Fatalf("picking match did not fill journey stop: dialog=%v err=%v", m.ui.dialog, err)
+	}
+	if j.Stops[0].Location.Lat != 50.70 || j.Stops[0].Location.Lon != -1.29 {
+		t.Fatalf("wrong match applied to journey stop: %+v", j.Stops[0].Location)
+	}
+	if len(m.favourites.matches) != 0 {
+		t.Fatal("disambiguation matches were retained in memory after selection")
+	}
+}
+
+func TestSelectSearchFavouriteFailureKeepsFavouriteAndLeavesStateAlone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, _ := localFavouriteStore()
+	saved := newSearchFavourite("Nowhere", "Nonexistent Place")
+	if err := store.change(nil, &saved); err != nil {
+		t.Fatal(err)
+	}
+	m := journeyViewer(t)
+	m.places.token = "test-token"
+	m.places.client.Transport = fakeTransport(func(*http.Request) (*http.Response, error) {
+		return locationResponse(`{"features":[]}`), nil
+	})
+	camera := m.camera
+	m.runCommand("favourites")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	deliverFavouriteSearchCommands(m, cmd)
+	if m.ui.dialog != dialogFavourites || m.camera != camera || m.ui.notice == "" {
+		t.Fatalf("failed lookup did not leave state alone: dialog=%v notice=%q", m.ui.dialog, m.ui.notice)
+	}
+	entries, err := store.read()
+	if err != nil || len(entries) != 1 || entries[0].ID != saved.ID {
+		t.Fatalf("failed lookup altered saved favourite: %+v (%v)", entries, err)
+	}
+}
+
+func TestPendingFavouriteLookupCancelsOnCloseOrChoosingAnother(t *testing.T) {
+	for _, action := range []string{"close", "choose-other"} {
+		t.Run(action, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			store, _ := localFavouriteStore()
+			first := newSearchFavourite("Alpha", "Newport, Wales")
+			second := newFavourite("Beta", placeLocation{Lon: -0.1, Lat: 51.5, Source: placeSourceCoordinates})
+			for _, entry := range []favourite{first, second} {
+				if err := store.change(nil, &entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := journeyViewer(t)
+			m.places.token = "test-token"
+			var requestCtx context.Context
+			m.places.client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+				requestCtx = r.Context()
+				return locationResponse(geocodedPlaceFixture), nil
+			})
+			camera := m.camera
+			m.runCommand("favourites")
+			_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if !m.favourites.lookupBusy {
+				t.Fatal("expected lookup to be in flight")
+			}
+			// Extract the lookup command from the batch before cancelling.
+			var lookupMsg tea.Msg
+			if batch, ok := cmd().(tea.BatchMsg); ok {
+				for _, child := range batch {
+					if child != nil {
+						if msg := child(); msg != nil {
+							if _, isLookup := msg.(favouriteLookupResult); isLookup {
+								lookupMsg = msg
+							}
+						}
+					}
+				}
+			}
+			if action == "close" {
+				m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+			} else {
+				m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+				m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			}
+			if m.favourites.lookupBusy {
+				t.Fatal("lookup remained busy after cancellation")
+			}
+			if requestCtx != nil && requestCtx.Err() == nil {
+				t.Fatal("pending lookup context was not cancelled")
+			}
+			// Delivering stale response must be ignored.
+			if lookupMsg != nil {
+				m.Update(lookupMsg)
+			}
+			if action == "close" && m.camera != camera {
+				t.Fatal("stale lookup moved the map after closing picker")
+			}
+			if action == "choose-other" && m.searchName != "Beta" {
+				t.Fatalf("stale lookup overwrote chosen coordinate favourite: %q", m.searchName)
+			}
+		})
+	}
+}
+
+func TestEditSearchFavouriteUpdatesNameAndQuery(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, _ := localFavouriteStore()
+	saved := newSearchFavourite("Weekend trip", "Newport")
+	if err := store.change(nil, &saved); err != nil {
 		t.Fatal(err)
 	}
 	m := journeyViewer(t)
 	m.runCommand("favourites")
 	m.Update(tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl})
-	m.ui.search.SetValue("My village")
+	if m.ui.dialog != dialogFavouriteSearch || m.ui.search.Value() != "Weekend trip" || m.favourites.queryInput.Value() != "Newport" {
+		t.Fatalf("Ctrl-R did not open Edit search favourite with existing values: dialog=%v name=%q query=%q",
+			m.ui.dialog, m.ui.search.Value(), m.favourites.queryInput.Value())
+	}
+	m.ui.search.SetValue("Wales trip")
+	m.favourites.queryInput.SetValue("Newport, Wales")
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m.openDialog(dialogSearch)
-	m.acceptPlaceSearch(placeSearchResult{
-		id: m.planner.searchID, ref: m.planner.ref, stopID: m.planner.stopID,
-		suggestions: []placeSuggestion{{ID: "village-id", Label: "Hinton Blewett", Type: "place"}},
-	})
-	m.rebuild()
-	if !strings.Contains(ansi.Strip(m.content), "★ Hinton Blewett") {
-		t.Fatal("renamed favourite lost its star after searching again")
-	}
-	_, request := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
-	if request != nil || m.ui.feedback != "Favourite removed" {
-		t.Fatal("renamed favourite could not be toggled off by ID")
-	}
 	entries, err := store.read()
-	if err != nil || len(entries) != 0 {
-		t.Fatal("toggle left a renamed favourite behind", entries, err)
+	if err != nil || len(entries) != 1 || entries[0].ID != saved.ID {
+		t.Fatalf("edit lost favourite identity: %+v (%v)", entries, err)
+	}
+	if entries[0].Name != "Wales trip" || entries[0].Query != "Newport, Wales" {
+		t.Fatalf("edit did not persist updated name/query: %+v", entries[0])
 	}
 }

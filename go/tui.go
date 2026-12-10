@@ -423,9 +423,8 @@ func (m *viewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.requestPlaceSearch(v.id)
 	case placeSearchResult:
 		return m, m.acceptPlaceSearch(v)
-	case favouriteSearchResult:
-		m.acceptSearchFavourite(v)
-		return m, nil
+	case favouriteLookupResult:
+		return m, m.acceptFavouriteLookup(v)
 	case journeyRouteResult:
 		remote := m.isControlRoute(v)
 		accepted := m.workspace.acceptJourneyRoute(v)
@@ -596,6 +595,7 @@ func (m *viewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if key == "ctrl+c" || (key == "q" && !enteringText) {
 			m.cancelPlaceSearch()
+			m.cancelFavouriteLookup()
 			m.workspace.cancelJourneyRoutes()
 			m.cancelAuth()
 			return m, tea.Quit
@@ -1201,7 +1201,7 @@ func (m *viewer) details() []string {
 func (m *viewer) rebuild() {
 	// The native textinput cursor uses the absolute character index, ignoring
 	// horizontal scrolling. Workspace paths need the rendered, scroll-aware cursor.
-	m.ui.search.SetVirtualCursor(m.ui.dialog == dialogSavedWorkspace)
+	m.ui.search.SetVirtualCursor(m.ui.dialog == dialogSavedWorkspace || m.ui.dialog == dialogFavouriteSearch)
 	m.cursor = nil
 	if m.width < 30 || m.height < 12 {
 		m.content = "Enlarge terminal to 30×12; q quits"
@@ -1371,6 +1371,7 @@ func openViewerFiles(paths []string, a Args) error {
 	m.layout()
 	defer m.sources.close()
 	defer m.cancelPlaceSearch()
+	defer m.cancelFavouriteLookup()
 	defer m.workspace.cancelJourneyRoutes()
 	defer m.cancelAuth()
 	defer m.cancelAccountUsage()

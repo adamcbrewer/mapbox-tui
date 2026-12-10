@@ -8,6 +8,7 @@ const (
 	placeSourceCoordinates     placeSource = "coordinates"
 	placeSourceMapCentre       placeSource = "map centre"
 	placeSourceMapPoint        placeSource = "map point"
+	placeSourceSearchQuery     placeSource = "search"
 	placeSourceMapboxSearch    placeSource = "Mapbox Search Box"
 	placeSourceMapboxPermanent placeSource = "Mapbox Geocoding (permanent)"
 	placeSourceMapboxTemporary placeSource = "Mapbox Geocoding (temporary)"
@@ -15,7 +16,7 @@ const (
 
 func (source placeSource) valid() bool {
 	switch source {
-	case placeSourceCoordinates, placeSourceMapCentre, placeSourceMapPoint,
+	case placeSourceCoordinates, placeSourceMapCentre, placeSourceMapPoint, placeSourceSearchQuery,
 		placeSourceMapboxSearch, placeSourceMapboxPermanent, placeSourceMapboxTemporary:
 		return true
 	}
@@ -28,6 +29,10 @@ func (source placeSource) userEntered() bool {
 		return true
 	}
 	return false
+}
+
+func (source placeSource) searchQuery() bool {
+	return source == placeSourceSearchQuery
 }
 
 func (source placeSource) mapboxGeocoded() bool {

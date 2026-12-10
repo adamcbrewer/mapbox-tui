@@ -17,11 +17,45 @@ import (
 type favourite struct {
 	ID          string      `json:"id"`
 	Name        string      `json:"name"`
+	Query       string      `json:"query,omitempty"`
 	Lon         float64     `json:"longitude"`
 	Lat         float64     `json:"latitude"`
 	Source      placeSource `json:"source"`
 	Attribution string      `json:"-"`
 	ProviderID  string      `json:"provider_id,omitempty"`
+}
+
+// Search favourites store only the user's name and query; coordinate and legacy
+// records always include longitude and latitude so (0, 0) is never omitted.
+func (f favourite) MarshalJSON() ([]byte, error) {
+	if f.Source.searchQuery() {
+		return json.Marshal(struct {
+			ID     string      `json:"id"`
+			Name   string      `json:"name"`
+			Query  string      `json:"query"`
+			Source placeSource `json:"source"`
+		}{
+			ID:     f.ID,
+			Name:   f.Name,
+			Query:  f.Query,
+			Source: f.Source,
+		})
+	}
+	return json.Marshal(struct {
+		ID         string      `json:"id"`
+		Name       string      `json:"name"`
+		Lon        float64     `json:"longitude"`
+		Lat        float64     `json:"latitude"`
+		Source     placeSource `json:"source"`
+		ProviderID string      `json:"provider_id,omitempty"`
+	}{
+		ID:         f.ID,
+		Name:       f.Name,
+		Lon:        f.Lon,
+		Lat:        f.Lat,
+		Source:     f.Source,
+		ProviderID: f.ProviderID,
+	})
 }
 
 // Missing coordinates must not silently turn a damaged record into (0, 0).
@@ -36,6 +70,21 @@ func (f *favourite) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
+	if decoded.Source.searchQuery() {
+		if decoded.Lon != nil || decoded.Lat != nil || decoded.ProviderID != "" {
+			return fmt.Errorf("search favourites cannot store coordinates or provider IDs")
+		}
+		*f = favourite{
+			ID:     decoded.ID,
+			Name:   decoded.Name,
+			Query:  decoded.Query,
+			Source: decoded.Source,
+		}
+		return nil
+	}
+	if decoded.Query != "" {
+		return fmt.Errorf("coordinate favourites cannot store a search query")
+	}
 	if decoded.Lon == nil || decoded.Lat == nil {
 		return fmt.Errorf("favourite coordinates are missing")
 	}
@@ -48,6 +97,10 @@ func (f *favourite) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func (f favourite) needsLookup() bool {
+	return f.Source.searchQuery()
+}
+
 func (f favourite) location() placeLocation {
 	return placeLocation{
 		Name: f.Name, Lon: f.Lon, Lat: f.Lat, Source: f.Source,
@@ -55,7 +108,7 @@ func (f favourite) location() placeLocation {
 	}
 }
 
-const favouriteFileVersion = 2
+const favouriteFileVersion = 3
 
 type favouriteFile struct {
 	Version    int         `json:"version"`
@@ -79,12 +132,24 @@ func validateFavourite(f favourite) error {
 	if f.ID == "" || strings.TrimSpace(f.Name) == "" || f.Name != cleanPlaceText(f.Name) {
 		return fmt.Errorf("favourites need an ID and a printable, non-blank name")
 	}
+	if f.Source.searchQuery() {
+		if strings.TrimSpace(f.Query) == "" || f.Query != cleanPlaceText(f.Query) {
+			return fmt.Errorf("saved searches need a printable, non-blank query")
+		}
+		if f.Lon != 0 || f.Lat != 0 || f.ProviderID != "" || f.Attribution != "" {
+			return fmt.Errorf("saved searches cannot store coordinates or provider details")
+		}
+		return nil
+	}
+	if f.Query != "" {
+		return fmt.Errorf("coordinate favourites cannot store a search query")
+	}
 	if !validLocation(f.Lon, f.Lat) {
 		return fmt.Errorf("coordinates must be latitude -90..90, longitude -180..180")
 	}
 	geocoded := f.Source.mapboxGeocoded() && f.ProviderID != "" && f.Attribution != ""
 	if !f.location().userEntered() && !geocoded {
-		return fmt.Errorf("this location cannot be saved; save an address or town from the search results")
+		return fmt.Errorf("this location cannot be saved; save a search or enter coordinates")
 	}
 	return nil
 }
@@ -113,7 +178,7 @@ func (s favouriteStore) read() ([]favourite, error) {
 	if len(data) > limit || json.Unmarshal(data, &saved) != nil || saved.Favourites == nil {
 		return nil, fmt.Errorf("invalid favourites file at %q; existing file left unchanged", s.path)
 	}
-	if saved.Version != 1 && saved.Version != favouriteFileVersion {
+	if saved.Version < 1 || saved.Version > favouriteFileVersion {
 		return nil, fmt.Errorf("invalid favourites file at %q; existing file left unchanged", s.path)
 	}
 	ids, names := map[string]bool{}, map[string]bool{}
@@ -136,6 +201,9 @@ func (s favouriteStore) change(expected *favourite, replacement *favourite) erro
 	if replacement != nil {
 		if err := validateFavourite(*replacement); err != nil {
 			return err
+		}
+		if expected == nil && replacement.Source.mapboxGeocoded() {
+			return fmt.Errorf("this location cannot be saved; save a search or enter coordinates")
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
@@ -225,5 +293,19 @@ func newFavourite(name string, location placeLocation) favourite {
 	return favourite{
 		ID: rand.Text(), Name: strings.TrimSpace(name), Lon: location.Lon, Lat: location.Lat,
 		Source: location.Source, Attribution: location.Attribution, ProviderID: location.ProviderID,
+	}
+}
+
+func newSearchFavourite(name, query string) favourite {
+	trimmedQuery := strings.TrimSpace(query)
+	trimmedName := strings.TrimSpace(name)
+	if trimmedName == "" {
+		trimmedName = trimmedQuery
+	}
+	return favourite{
+		ID:     rand.Text(),
+		Name:   trimmedName,
+		Query:  trimmedQuery,
+		Source: placeSourceSearchQuery,
 	}
 }

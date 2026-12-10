@@ -119,6 +119,7 @@ func (m *viewer) applyTheme(index int) {
 	inputStyles.Cursor.Color = lipgloss.Color(t.Highlight)
 	inputStyles.Cursor.Shape = tea.CursorBar
 	m.ui.search.SetStyles(inputStyles)
+	m.favourites.queryInput.SetStyles(inputStyles)
 	m.ui.spinner.Style = s.accent
 	m.stylePicker()
 	if m.progress != nil {

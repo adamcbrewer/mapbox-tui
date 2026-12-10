@@ -117,17 +117,19 @@ offline. Named search needs Mapbox and at least three characters.
 
 ## Favourite places
 
-Local library, usable offline. Search saves support addresses and towns;
-named venues such as cafés aren't supported. Address saves make a separately
-billed Geocoding request. See [Mapbox policies](MAPBOX.md#journey-location-lookups).
+Local library. Coordinate favourites work offline without a lookup. Search
+favourites save your name and search query without storing Mapbox results, and
+mark themselves as needing an online lookup when selected. Named venues such as
+cafés aren't supported. Selecting a search favourite makes one fresh Temporary
+Geocoding request. See [Mapbox policies](MAPBOX.md#journey-location-lookups).
 
 | Context | Action | Keys / behaviour |
 |---|---|---|
-| Search / stop entry | Save / remove selected favourite | Alt-S; coordinates prompt for a name |
-| Map | Save selected location | Ctrl-K → Save selected location as favourite |
-| Search / stop entry | Open library | Ctrl-F; also Ctrl-K → Favourite places |
-| Favourites | Filter / choose / use | Type; Up/Down; Enter revisits location or fills edited stop |
-| Favourites | Rename | Ctrl-R; non-blank name, unique ignoring case |
+| Search / stop entry | Save search or coordinates | Alt-S; search results open **Save search** with a preview and editable query, coordinates prompt for a name |
+| Map | Save selected location | Ctrl-K → Save selected location as favourite (coordinates / map points only) |
+| Search / stop entry | Open library | Ctrl-F; also Ctrl-K → Favourite places (no lookups on open) |
+| Favourites | Filter / choose / use | Type; Up/Down; Enter opens coordinates offline or looks up a saved search online (picking a match if several apply) |
+| Favourites | Rename / edit | Ctrl-R; non-blank name, unique ignoring case (search favourites also allow editing the saved query) |
 | Favourites | Delete | Delete or Backspace asks confirmation; Backspace edits filter until a result is focused |
 | Confirmation | Choose / confirm / cancel | Tab or Left/Right; Enter or Space; Esc cancels; Cancel initially focused |
 | Storage | Keep across sessions | `favourites.json` beside settings; clearing workspace leaves library intact |

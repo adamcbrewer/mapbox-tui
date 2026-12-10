@@ -40,6 +40,8 @@ const (
 	dialogSearch
 	dialogFavourites
 	dialogFavouriteName
+	dialogFavouriteSearch
+	dialogFavouriteMatches
 	dialogFavouriteDelete
 	dialogSavedWorkspace
 	dialogSession
@@ -337,6 +339,11 @@ func (m *viewer) initUI() error {
 	m.ui.search.Placeholder = "Type a command…"
 	m.ui.search.CharLimit = 80
 	m.ui.search.SetVirtualCursor(false)
+	m.favourites.queryInput = textinput.New()
+	m.favourites.queryInput.Prompt = "› "
+	m.favourites.queryInput.Placeholder = "Search query"
+	m.favourites.queryInput.CharLimit = 256
+	m.favourites.queryInput.SetVirtualCursor(true)
 	m.ui.spinner = spinner.New()
 	m.configureSpinner()
 	m.applyTheme(selected)
@@ -380,6 +387,7 @@ func (m *viewer) closeDialog() {
 	m.restoreThemePreview()
 	m.ui.activityColourRef = ItemRef{}
 	m.cancelPlaceSearch()
+	m.cancelFavouriteLookup()
 	m.planner.showRevision = nil
 	m.planner.pickingStop = false
 	m.ui.dialog = dialogNone
@@ -406,6 +414,11 @@ func (m *viewer) openDialog(kind dialogKind) tea.Cmd {
 	if m.placeSearchOpen() || kind == dialogSearch {
 		m.cancelPlaceSearch()
 	}
+	m.cancelPendingFavouriteLookup()
+	if kind != dialogFavouriteMatches {
+		m.favourites.matches = nil
+		m.favourites.matchName = ""
+	}
 	m.planner.showRevision = nil
 	m.planner.collapsed = false
 	m.ui.dialog = kind
@@ -426,14 +439,20 @@ func (m *viewer) openDialog(kind dialogKind) tea.Cmd {
 		m.layout()
 	}
 	switch kind {
-	case dialogFavourites, dialogFavouriteName:
+	case dialogFavourites, dialogFavouriteName, dialogFavouriteSearch:
 		m.ui.inputID = rand.Text()
 		m.ui.search.CharLimit = 256
 		m.ui.search.Placeholder = "Name"
 		m.ui.search.SetValue("")
+		m.favourites.queryInput.Blur()
 		if kind == dialogFavourites {
 			m.ui.search.Placeholder = "Find a favourite…"
 			m.loadFavourites()
+		}
+		if kind == dialogFavouriteSearch {
+			m.ui.search.Placeholder = "Use query as name"
+			m.favourites.queryInput.CharLimit = 256
+			m.favourites.queryInput.Placeholder = "Search query"
 		}
 		return m.ui.search.Focus()
 	case dialogCommands, dialogSearch:
@@ -506,7 +525,7 @@ func (m *viewer) pushDialog(kind dialogKind) tea.Cmd {
 			collapsed:         m.planner.collapsed,
 			filesCollapsed:    m.ui.filesCollapsed,
 		}
-		if m.ui.dialog == dialogFavouriteName || m.ui.dialog == dialogFavouriteDelete {
+		if m.ui.dialog == dialogFavouriteName || m.ui.dialog == dialogFavouriteSearch || m.ui.dialog == dialogFavouriteDelete {
 			edit := m.favourites
 			frame.favouriteEdit = &edit
 		}
@@ -516,9 +535,6 @@ func (m *viewer) pushDialog(kind dialogKind) tea.Cmd {
 				client:       m.places, query: m.planner.query, session: m.planner.session,
 				sessionStarted: m.planner.sessionStarted, sessionRequests: m.planner.sessionRequests,
 				suggestions: slices.Clone(m.planner.suggestions), result: m.planner.result,
-			}
-			if m.planner.savingFavourite {
-				frame.feedback = ""
 			}
 		}
 		if m.journeyPanelOpen() {
@@ -540,8 +556,8 @@ func (m *viewer) pushDialog(kind dialogKind) tea.Cmd {
 		}
 		parents = append(parents, frame)
 	}
-	if kind == dialogFavourites {
-		// Visiting favourites stays lookup-free, including through Commands.
+	if kind == dialogFavourites || kind == dialogFavouriteSearch {
+		// Visiting favourites or saving a search stays lookup-free, including through Commands.
 		for i := range parents {
 			if parents[i].placeSearch != nil {
 				parents[i].placeSearch.resumeSearch = false
@@ -585,6 +601,9 @@ func (m *viewer) backDialog() tea.Cmd {
 	if frame.favouriteEdit != nil {
 		m.favourites.pending = frame.favouriteEdit.pending
 		m.favourites.expected = frame.favouriteEdit.expected
+		m.favourites.preview = frame.favouriteEdit.preview
+		m.favourites.searchField = frame.favouriteEdit.searchField
+		m.favourites.queryInput = frame.favouriteEdit.queryInput
 	}
 	if frame.kind == dialogThemes {
 		m.applyTheme(frame.selected)
@@ -992,7 +1011,7 @@ func (m *viewer) dialogContent(width, height int) (string, string, string) {
 		return m.sessionContent(width, height)
 	case dialogSavedWorkspace:
 		return m.savedWorkspaceContent(width, height)
-	case dialogFavourites, dialogFavouriteName, dialogFavouriteDelete:
+	case dialogFavourites, dialogFavouriteName, dialogFavouriteSearch, dialogFavouriteMatches, dialogFavouriteDelete:
 		return m.favouritesContent(width, height)
 	case dialogSearch:
 		body, hints := m.placeSearchContent(width, height)

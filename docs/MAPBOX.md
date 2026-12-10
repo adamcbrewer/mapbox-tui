@@ -467,24 +467,27 @@ Explicit workspace saves retain journey stop values, including names, coordinate
 source, provider ID and attribution, but not provider route geometry, tiles or
 traffic. Reopening restores local intent immediately, then requests one fresh
 Directions route per complete road journey when Mapbox access is available. Offline
-loads retain straight-line previews. Failed requests require an explicit retry. The local
-[favourites library](USAGE.md#favourite-places) saves user-entered locations and
-Geocoding results. Alt-S on a search suggestion sends its Mapbox ID to the
-Geocoding v6 forward endpoint with `autocomplete=false`, using the API’s default
-geocoding mode for all requests, including saves. The returned ID must match the
-selected result. Its name, coordinates and ID are persisted, along with the source.
-Saved favourites derive their Mapbox display credit from that source; response
-attribution notices are not repeated in the JSON. Existing favourites remain
-readable.
-Saving leaves the current search and journey unchanged and marks the result with
-a star. It does not retrieve a Search Box feature or end its session.
+loads retain straight-line previews. Failed requests require an explicit retry. The local [favourites library](USAGE.md#favourite-places) saves user-entered
+coordinates and saved search queries without storing Mapbox results. Alt-S on a
+search suggestion opens **Save search** with the selected match as a preview
+and prefills the editable query from what you typed; saving writes only your
+name and query and makes no extra lookup. Opening the app or the Favourites
+list makes no lookups and lists saved names immediately, marking search
+favourites as needing an online lookup. Selecting a search favourite makes one
+fresh Geocoding v6 forward request with `autocomplete=false`, no `proximity`
+bias from the current map centre, and the API’s default temporary geocoding
+mode. A clear match moves the map or fills the journey stop; several plausible
+matches open a picker. Resolved results stay in memory only for the active pin
+or journey stop with no reusable cache. Existing v1/v2 geocoded favourites
+remain readable without automatic migration; new geocoded-result saves are not
+written.
 
 Geocoding is billed separately from Search Box. Geocoding v6 excludes POIs, so
-named venues/categories are rejected before making a save request.
-Missing/mismatched features, invalid data, account errors and cancelled requests
-leave the library unchanged. Query edits,
-closing the editor and credential changes cancel pending saves; only a response
-still owned by the active editor may write a favourite.
+named venues/categories are rejected before opening **Save search**. Missing
+matches, invalid data, offline/account errors and cancelled requests keep the
+favourite and leave the current map or stop unchanged. Closing the picker,
+editing the filter, choosing another favourite or changing credentials cancels
+any pending lookup.
 
 ## Journey road/path routing
 

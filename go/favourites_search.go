@@ -2,101 +2,111 @@ package main
 
 import (
 	"context"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 )
 
-type favouriteSearchResult struct {
-	id       uint64
-	owner    string
-	location placeLocation
-	err      error
+type favouriteLookupResult struct {
+	id         uint64
+	owner      string
+	resolution geocodeResolution
+	err        error
 }
 
-func (m *viewer) savedSearchFavourite(id string) bool {
-	return m.searchFavourite(id) != nil
-}
-
-func (m *viewer) searchFavourite(id string) *favourite {
-	for i, entry := range m.favourites.entries {
-		if entry.Source.mapboxGeocoded() && entry.ProviderID == id {
-			return &m.favourites.entries[i]
-		}
+func (m *viewer) cancelPendingFavouriteLookup() {
+	m.favourites.lookupID++
+	if m.favourites.lookupCancel != nil {
+		m.favourites.lookupCancel()
+		m.favourites.lookupCancel = nil
 	}
-	return nil
+	m.favourites.lookupBusy = false
+	m.favourites.lookupName = ""
 }
 
-func (m *viewer) saveSearchFavourite() tea.Cmd {
+func (m *viewer) cancelFavouriteLookup() {
+	m.cancelPendingFavouriteLookup()
+	m.favourites.matches = nil
+	m.favourites.matchName = ""
+}
+
+func (m *viewer) openSaveSearchFavourite() tea.Cmd {
 	if m.planner.searchBusy {
 		return nil
 	}
-	// Refresh before toggling so the selected entry reflects other viewers’ edits.
-	m.ui.notice = ""
-	m.ui.feedback = ""
-	m.loadFavourites()
-	if m.ui.notice != "" {
-		return nil
-	}
 	suggestion := m.planner.suggestions[m.planner.result]
-	if entry := m.searchFavourite(suggestion.ID); entry != nil {
-		store, err := localFavouriteStore()
-		if err == nil {
-			err = store.change(entry, nil)
-		}
-		if err != nil {
-			m.ui.notice = err.Error()
-			return nil
-		}
-		m.loadFavourites()
-		if m.ui.notice == "" {
-			m.ui.feedback = "Favourite removed"
-		}
-		return nil
-	}
 	if suggestion.Type == "poi" || suggestion.Type == "category" {
 		m.ui.notice = "Mapbox cannot save named venues; choose an address or town"
 		return nil
 	}
-	m.planner.searchID++
-	ctx, cancel := context.WithCancel(m.ctx)
-	m.planner.searchCancel = cancel
-	m.planner.searchBusy, m.planner.savingFavourite = true, true
-	m.ui.feedback = "Saving favourite..."
-	id, owner, client := m.planner.searchID, m.ui.inputID, m.places
-	return func() tea.Msg {
-		location, err := client.geocodedLocation(ctx, suggestion)
-		return favouriteSearchResult{id: id, owner: owner, location: location, err: err}
-	}
+	typedQuery := strings.TrimSpace(m.ui.search.Value())
+	m.ui.notice = ""
+	m.ui.feedback = ""
+	m.favourites.expected = nil
+	m.favourites.preview = suggestion.Label
+	m.favourites.searchField = 0
+	cmd := m.pushDialog(dialogFavouriteSearch)
+	m.favourites.queryInput.SetValue(typedQuery)
+	m.favourites.queryInput.CursorEnd()
+	m.ui.search.SetValue("")
+	m.focusSearchFavouriteField(0)
+	return cmd
 }
 
-func (m *viewer) acceptSearchFavourite(result favouriteSearchResult) {
-	current := result.id == m.planner.searchID && result.owner == m.ui.inputID && m.placeSearchOpen()
-	if !current || !m.planner.savingFavourite {
-		return
+func (m *viewer) startFavouriteLookup(entry favourite) tea.Cmd {
+	m.cancelFavouriteLookup()
+	if m.places.token == "" {
+		access := m.preferences.productAccess(m.credential.token)
+		switch access {
+		case mapboxOffline:
+			m.ui.notice = "Saved search unavailable while offline; go online in Mapbox settings"
+		case mapboxNeedsConsent:
+			m.ui.notice = "Saved search paused; review billing risks in Mapbox settings"
+		default:
+			m.ui.notice = "Saved search unavailable; connect in Mapbox settings"
+		}
+		return nil
 	}
-	if m.planner.searchCancel != nil {
-		m.planner.searchCancel()
-		m.planner.searchCancel = nil
-	}
-	m.planner.searchBusy, m.planner.savingFavourite = false, false
+	m.favourites.lookupID++
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.favourites.lookupCancel = cancel
+	m.favourites.lookupBusy = true
+	m.favourites.lookupName = entry.Name
+	m.ui.notice = ""
 	m.ui.feedback = ""
+	m.dirty = true
+	id, owner, client, query := m.favourites.lookupID, m.ui.inputID, m.places, entry.Query
+	return tea.Batch(m.startSpinner(), func() tea.Msg {
+		resolution, err := client.resolveSearchFavourite(ctx, query)
+		return favouriteLookupResult{id: id, owner: owner, resolution: resolution, err: err}
+	})
+}
+
+func (m *viewer) acceptFavouriteLookup(result favouriteLookupResult) tea.Cmd {
+	current := result.id == m.favourites.lookupID &&
+		result.owner == m.ui.inputID &&
+		m.ui.dialog == dialogFavourites &&
+		m.favourites.lookupBusy
+	if !current {
+		return nil
+	}
+	if m.favourites.lookupCancel != nil {
+		m.favourites.lookupCancel()
+		m.favourites.lookupCancel = nil
+	}
+	m.favourites.lookupBusy = false
+	name := m.favourites.lookupName
+	m.favourites.lookupName = ""
 	m.dirty = true
 	if result.err != nil {
 		m.ui.notice = result.err.Error()
-		return
-	}
-	store, err := localFavouriteStore()
-	if err == nil {
-		entry := newFavourite(result.location.Name, result.location)
-		err = store.change(nil, &entry)
-	}
-	if err != nil {
-		m.ui.notice = err.Error()
-		return
+		return nil
 	}
 	m.ui.notice = ""
-	m.loadFavourites()
-	if m.ui.notice == "" {
-		m.ui.feedback = "Favourite saved"
+	if result.resolution.Clear != nil {
+		return m.applyFavouriteLocation(*result.resolution.Clear)
 	}
+	m.favourites.matches = result.resolution.Matches
+	m.favourites.matchName = name
+	return m.pushDialog(dialogFavouriteMatches)
 }

@@ -62,9 +62,6 @@ func (m *viewer) placeSearchContent(width, height int) (string, string) {
 		}
 		if m.planner.searchBusy {
 			status = m.busyLabel("Looking up location")
-			if m.planner.savingFavourite {
-				status = m.busyLabel("Saving favourite")
-			}
 		}
 		rows = append(rows, style.Render(pad(status, width)))
 		if m.places.token == "" && height > 3 {
@@ -85,7 +82,7 @@ func (m *viewer) placeSearchContent(width, height int) (string, string) {
 		hints = m.busyLabel("Looking up location") + "\n" + hints
 	}
 	if height > 3 {
-		hints = "ctrl+f favourites / alt+s toggle\n" + hints
+		hints = "ctrl+f favourites / alt+s save\n" + hints
 	}
 	count := max(1, height-len(rows))
 	start := max(0, m.planner.result-count+1)
@@ -94,15 +91,7 @@ func (m *viewer) placeSearchContent(width, height int) (string, string) {
 		if i == m.planner.result {
 			style = s.selected
 		}
-		suggestion := m.planner.suggestions[i]
-		label := suggestion.Label
-		if m.savedSearchFavourite(suggestion.ID) {
-			marker := "★ "
-			if m.settings.ASCII {
-				marker = "* "
-			}
-			label = marker + label
-		}
+		label := m.planner.suggestions[i].Label
 		rows = append(rows, style.Render(pad(label, width)))
 	}
 	return strings.Join(rows, "\n"), hints

@@ -143,26 +143,63 @@ func TestFavouriteStoreRejectsUnicodeNameCollisions(t *testing.T) {
 	}
 }
 
-func TestFavouriteStoreRejectsDuplicateGeocodingOrigins(t *testing.T) {
+func TestFavouriteStoreSearchFavouriteRoundTrip(t *testing.T) {
+	t.Parallel()
+	store := favouriteStore{path: filepath.Join(t.TempDir(), "favourites.json")}
+	search := newSearchFavourite("Weekend trip", "Newport, Wales")
+	defaultNamed := newSearchFavourite("", "Cardiff, Wales")
+	nullIsland := newFavourite("Origin", placeLocation{Lon: 0, Lat: 0, Source: placeSourceCoordinates})
+	for _, entry := range []favourite{search, defaultNamed, nullIsland} {
+		if err := store.change(nil, &entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		Version    int              `json:"version"`
+		Favourites []map[string]any `json:"favourites"`
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil || saved.Version != favouriteFileVersion || len(saved.Favourites) != 3 {
+		t.Fatalf("unexpected favourites JSON: %s (%v)", string(raw), err)
+	}
+	for _, idx := range []int{0, 1} {
+		record := saved.Favourites[idx]
+		for _, forbidden := range []string{"longitude", "latitude", "provider_id", "attribution"} {
+			if _, exists := record[forbidden]; exists {
+				t.Fatalf("search favourite persisted forbidden field %q: %v", forbidden, record)
+			}
+		}
+		if record["source"] != string(placeSourceSearchQuery) {
+			t.Fatalf("unexpected search favourite source: %v", record)
+		}
+	}
+	if saved.Favourites[1]["name"] != "Cardiff, Wales" || saved.Favourites[1]["query"] != "Cardiff, Wales" {
+		t.Fatalf("blank name did not default to query: %v", saved.Favourites[1])
+	}
+	if _, hasLon := saved.Favourites[2]["longitude"]; !hasLon {
+		t.Fatalf("(0, 0) coordinate favourite omitted longitude: %v", saved.Favourites[2])
+	}
+	entries, err := store.read()
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("could not reload favourites: %v (%v)", entries, err)
+	}
+	if entries[0] != search || !entries[0].needsLookup() || entries[2].needsLookup() {
+		t.Fatalf("round-trip lost search/coordinate distinction: %+v", entries)
+	}
+}
+
+func TestFavouriteStoreRejectsNewGeocodedFavourites(t *testing.T) {
 	t.Parallel()
 	for _, source := range []placeSource{placeSourceMapboxPermanent, placeSourceMapboxTemporary} {
 		t.Run(string(source), func(t *testing.T) {
 			store := favouriteStore{path: filepath.Join(t.TempDir(), "favourites.json")}
 			location := placeLocation{Lon: -0.1, Lat: 51.5, Source: source, ProviderID: "place-id"}
-			first := newFavourite("Home", location)
-			if err := store.change(nil, &first); err != nil {
-				t.Fatal(err)
-			}
-			for _, candidateSource := range []placeSource{placeSourceMapboxPermanent, placeSourceMapboxTemporary} {
-				location.Source = candidateSource
-				candidate := newFavourite("Other name", location)
-				if err := store.change(nil, &candidate); err == nil {
-					t.Fatalf("accepted duplicate place from %q", candidateSource)
-				}
-			}
-			entries, err := store.read()
-			if err != nil || len(entries) != 1 || entries[0] != first {
-				t.Fatal("rejected duplicate changed the library", entries, err)
+			candidate := newFavourite("Home", location)
+			if err := store.change(nil, &candidate); err == nil {
+				t.Fatalf("accepted new geocoded favourite from %q", source)
 			}
 		})
 	}
@@ -172,8 +209,12 @@ func TestFavouriteStorePreservesBrokenFiles(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ name, data string }{
 		{name: "truncated", data: `{"version":1,"favourites":[`},
-		{name: "new version", data: `{"version":3,"favourites":[]}`},
+		{name: "new version", data: `{"version":4,"favourites":[]}`},
 		{name: "null", data: `{"version":1,"favourites":null}`},
+		{name: "search with coordinates", data: `{"version":3,"favourites":[{"id":"x","name":"Trip","query":"Newport","longitude":-3,"latitude":51.5,"source":"search"}]}`},
+		{name: "search with provider id", data: `{"version":3,"favourites":[{"id":"x","name":"Trip","query":"Newport","provider_id":"abc","source":"search"}]}`},
+		{name: "search without query", data: `{"version":3,"favourites":[{"id":"x","name":"Trip","query":"  ","source":"search"}]}`},
+		{name: "coordinate with query", data: `{"version":3,"favourites":[{"id":"x","name":"Home","query":"Newport","longitude":0,"latitude":51,"source":"coordinates"}]}`},
 		{name: "case-folded duplicates", data: `{"version":2,"favourites":[{"id":"x","name":"Σ","latitude":51,"longitude":0,"source":"coordinates"},{"id":"y","name":"ς","latitude":51,"longitude":0,"source":"coordinates"}]}`},
 		{name: "multi-rune case-folded duplicates", data: `{"version":2,"favourites":[{"id":"x","name":"Straße","latitude":51,"longitude":0,"source":"coordinates"},{"id":"y","name":"STRASSE","latitude":51,"longitude":0,"source":"coordinates"}]}`},
 		{name: "missing longitude", data: `{"version":1,"favourites":[{"id":"x","name":"Home","latitude":51,"source":"coordinates"}]}`},
@@ -264,8 +305,8 @@ func TestFavouriteStoreMigratesAttributionFromVersionOne(t *testing.T) {
 		Version    int              `json:"version"`
 		Favourites []map[string]any `json:"favourites"`
 	}
-	if err := json.Unmarshal(data, &saved); err != nil || saved.Version != 2 || len(saved.Favourites) != 1 {
-		t.Fatal("migration did not write version 2", string(data), err)
+	if err := json.Unmarshal(data, &saved); err != nil || saved.Version != favouriteFileVersion || len(saved.Favourites) != 1 {
+		t.Fatal("migration did not write current version", string(data), err)
 	}
 	entry := saved.Favourites[0]
 	if _, exists := entry["attribution"]; exists {
@@ -296,18 +337,24 @@ func TestFavouriteSourceCompatibility(t *testing.T) {
 		{source: placeSourceCoordinates, wire: "coordinates", storable: true},
 		{source: placeSourceMapCentre, wire: "map centre", storable: true},
 		{source: placeSourceMapPoint, wire: "map point", storable: true},
+		{source: placeSourceSearchQuery, wire: "search", storable: true},
 		{source: placeSourceMapboxSearch, wire: "Mapbox Search Box", storable: false},
-		{source: placeSourceMapboxPermanent, wire: "Mapbox Geocoding (permanent)", storable: true},
-		{source: placeSourceMapboxTemporary, wire: "Mapbox Geocoding (temporary)", storable: true},
+		{source: placeSourceMapboxPermanent, wire: "Mapbox Geocoding (permanent)", storable: false},
+		{source: placeSourceMapboxTemporary, wire: "Mapbox Geocoding (temporary)", storable: false},
 	} {
 		t.Run(test.wire, func(t *testing.T) {
 			store := favouriteStore{path: filepath.Join(t.TempDir(), "favourites.json")}
-			location := placeLocation{Source: test.source, Lat: 51, Lon: -2}
-			if !test.source.userEntered() {
-				location.ProviderID = "place-id"
-				location.Attribution = "© Mapbox"
+			var entry favourite
+			if test.source.searchQuery() {
+				entry = newSearchFavourite("Home", "Newport, Wales")
+			} else {
+				location := placeLocation{Source: test.source, Lat: 51, Lon: -2}
+				if !test.source.userEntered() {
+					location.ProviderID = "place-id"
+					location.Attribution = "© Mapbox"
+				}
+				entry = newFavourite("Home", location)
 			}
-			entry := newFavourite("Home", location)
 			data, err := json.Marshal(entry)
 			if err != nil || !strings.Contains(string(data), `"source":"`+test.wire+`"`) {
 				t.Fatal("source JSON changed without a migration", string(data), err)

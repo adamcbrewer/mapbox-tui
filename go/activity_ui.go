@@ -94,11 +94,10 @@ func (m *viewer) userActivities() []string {
 		labels = append(labels, "Reading folder"+m.activityEnding())
 	}
 	if m.planner.searchBusy {
-		label := "Looking up location"
-		if m.planner.savingFavourite {
-			label = "Saving favourite"
-		}
-		labels = append(labels, label+m.activityEnding())
+		labels = append(labels, "Looking up location"+m.activityEnding())
+	}
+	if m.favourites.lookupBusy {
+		labels = append(labels, "Looking up saved search"+m.activityEnding())
 	}
 	if m.ui.dialog == dialogSavedWorkspace && m.savedWork.busy {
 		labels = append(labels, m.savedWorkspaceActivity()+m.activityEnding())

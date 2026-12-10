@@ -89,6 +89,7 @@ func (m *viewer) setMapboxOffline(offline bool) tea.Cmd {
 	}
 	m.cancelAuth()
 	m.cancelPlaceSearch()
+	m.cancelFavouriteLookup()
 	m.workspace.cancelJourneyRoutes()
 	if offline {
 		if m.ui.dialog != dialogMapbox {

@@ -153,6 +153,7 @@ func (m *viewer) acceptCredentials(result credentialResult) tea.Cmd {
 	}
 	if credential.token != m.provider.token || kind != m.provider.Kind {
 		m.cancelPlaceSearch()
+		m.cancelFavouriteLookup()
 		if credential.token != m.directions.token {
 			if credential.token == "" {
 				m.workspace.cancelJourneyRoutes()
@@ -263,6 +264,7 @@ func (m *viewer) beginMapboxLogin() tea.Cmd {
 		return m.openBilling(billingSignIn)
 	}
 	m.cancelPlaceSearch()
+	m.cancelFavouriteLookup()
 	m.cancelAuth()
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.authCancel, m.authBusy = cancel, true
@@ -280,6 +282,7 @@ func (m *viewer) beginMapboxTokenLogin() tea.Cmd {
 		return m.openBilling(billingTokenSignIn)
 	}
 	m.cancelPlaceSearch()
+	m.cancelFavouriteLookup()
 	m.cancelAuth()
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.authCancel, m.authBusy = cancel, true

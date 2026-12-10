@@ -25,7 +25,6 @@ type journeyUI struct {
 	searchCancel                context.CancelFunc
 	searchBusy                  bool
 	searchPending               bool // Debounce or suggest request awaiting completion.
-	savingFavourite             bool
 	showRevision                *uint64
 	preserveViewRevision        *uint64
 	collapsed                   bool
@@ -118,7 +117,6 @@ func (m *viewer) cancelPlaceSearch() {
 	m.planner.searchID++
 	m.planner.searchBusy = false
 	m.planner.searchPending = false
-	m.planner.savingFavourite = false
 	m.planner.suggestions = nil
 	m.planner.result = 0
 }
@@ -247,7 +245,6 @@ func (m *viewer) acceptPlaceSearch(result placeSearchResult) tea.Cmd {
 	}
 	m.planner.suggestions = result.suggestions
 	m.planner.result = 0
-	m.loadFavourites()
 	if len(result.suggestions) == 0 {
 		m.ui.notice = "No matching places; try a town/country or coordinates"
 	}
@@ -634,7 +631,11 @@ func (m *viewer) journeyCredits(existing ...sourceCredit) string {
 		for _, entry := range m.favourites.entries {
 			addCredit(entry.Attribution)
 		}
-		if m.ui.dialog != dialogFavourites {
+		if m.ui.dialog == dialogFavouriteMatches {
+			for _, match := range m.favourites.matches {
+				addCredit(match.Attribution)
+			}
+		} else if m.ui.dialog != dialogFavourites {
 			addCredit(m.favourites.pending.Attribution)
 		}
 	}

@@ -28,6 +28,7 @@ func (m *viewer) dialogAncestors() []string {
 		dialogJourneyLocation: "Location", dialogJourneyRouting: "Routing",
 		dialogJourneyRoutingHelp: "Routing help",
 		dialogFavourites:         "Favourites", dialogFavouriteName: "Favourite name",
+		dialogFavouriteSearch: "Save search", dialogFavouriteMatches: "Choose match",
 		dialogFavouriteDelete: "Delete favourite",
 		dialogSession:         "Session",
 	}

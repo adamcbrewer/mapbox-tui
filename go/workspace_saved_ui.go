@@ -188,6 +188,7 @@ func (m *viewer) commitSavedWorkspace() tea.Cmd {
 func (m *viewer) installSavedWorkspace(candidate *Workspace, camera Camera) tea.Cmd {
 	m.closeDialog()
 	m.cancelPlaceSearch()
+	m.cancelFavouriteLookup()
 	m.savedWork.request++
 	m.loadID++
 	m.loading, m.pendingPaths = false, nil
