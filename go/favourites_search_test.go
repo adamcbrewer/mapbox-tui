@@ -381,3 +381,74 @@ func TestEditSearchFavouriteUpdatesNameAndQuery(t *testing.T) {
 		t.Fatalf("edit did not persist updated name/query: %+v", entries[0])
 	}
 }
+
+func TestFavouriteMatchesSurviveNestedDialogAndClearOnExit(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, _ := localFavouriteStore()
+	saved := newSearchFavourite("Weekend trip", "Newport")
+	if err := store.change(nil, &saved); err != nil {
+		t.Fatal(err)
+	}
+	m := journeyViewer(t)
+	m.places.token = "test-token"
+	m.places.client.Transport = fakeTransport(func(*http.Request) (*http.Response, error) {
+		return locationResponse(geocodedMultiFixture), nil
+	})
+	m.runCommand("favourites")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	deliverFavouriteSearchCommands(m, cmd)
+	if m.ui.dialog != dialogFavouriteMatches || len(m.favourites.matches) != 2 {
+		t.Fatalf("match picker did not open: dialog=%v matches=%d", m.ui.dialog, len(m.favourites.matches))
+	}
+	// Opening Credits (Alt-V) or Commands (Ctrl-K) and returning (Esc) preserves match results.
+	for _, key := range []tea.KeyPressMsg{{Code: 'v', Mod: tea.ModAlt}, {Code: 'k', Mod: tea.ModCtrl}} {
+		m.Update(key)
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		if m.ui.dialog != dialogFavouriteMatches || len(m.favourites.matches) != 2 {
+			t.Fatalf("returning from nested dialog lost match results: dialog=%v matches=%d", m.ui.dialog, len(m.favourites.matches))
+		}
+	}
+	// Exiting match picker clears matches so no cache is retained.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.ui.dialog != dialogFavourites || len(m.favourites.matches) != 0 {
+		t.Fatalf("exiting match picker retained matches: dialog=%v matches=%d", m.ui.dialog, len(m.favourites.matches))
+	}
+}
+
+func TestSaveSearchRetainsPreviewAttributionAndIsolatesClipboardByField(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := journeyViewer(t)
+	m.Update(tea.WindowSizeMsg{Width: 30, Height: 12})
+	prepareFavouriteSearch(t, m)
+	m.planner.suggestions[1].Attribution = "© Mapbox preview credit"
+	m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModAlt})
+	if m.ui.dialog != dialogFavouriteSearch {
+		t.Fatalf("Save search did not open: %v", m.ui.dialog)
+	}
+	if !strings.Contains(m.journeyCredits(), "© Mapbox preview credit") {
+		t.Fatalf("Save search preview lost Mapbox attribution: %q", m.journeyCredits())
+	}
+	// Capture owner while Name field is focused, then switch to Query with Tab.
+	nameOwner := m.ui.inputID
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.favourites.searchField != 1 || m.ui.inputID == nameOwner {
+		t.Fatal("switching fields did not rotate clipboard owner")
+	}
+	// Stale clipboard paste from Name field must not alter Query.
+	m.Update(searchClipboardResult{
+		owner:  nameOwner,
+		dialog: dialogFavouriteSearch,
+		msg:    tea.PasteMsg{Content: "Wrong query"},
+	})
+	if m.favourites.queryInput.Value() != "Newport, Wales" {
+		t.Fatalf("stale clipboard paste modified query field: %q", m.favourites.queryInput.Value())
+	}
+	// At minimum terminal size with a validation notice, the focused Query field remains visible.
+	m.favourites.queryInput.SetValue("EditMe")
+	m.ui.notice = "a favourite with that name already exists"
+	m.rebuild()
+	plain := ansi.Strip(m.content)
+	if !strings.Contains(plain, "EditMe") {
+		t.Fatalf("focused query field was clipped by validation notice at 30x12:\n%s", plain)
+	}
+}

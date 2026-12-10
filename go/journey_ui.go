@@ -635,6 +635,8 @@ func (m *viewer) journeyCredits(existing ...sourceCredit) string {
 			for _, match := range m.favourites.matches {
 				addCredit(match.Attribution)
 			}
+		} else if m.ui.dialog == dialogFavouriteSearch {
+			addCredit(m.favourites.previewAttribution)
 		} else if m.ui.dialog != dialogFavourites {
 			addCredit(m.favourites.pending.Attribution)
 		}

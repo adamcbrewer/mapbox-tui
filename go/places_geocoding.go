@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -108,22 +109,11 @@ func (p *placeClient) resolveSearchFavourite(ctx context.Context, query string) 
 	if len(matches) == 0 {
 		return geocodeResolution{}, fmt.Errorf("no matching places found for %q", trimmed)
 	}
-	if len(matches) == 1 {
-		clearMatch := matches[0]
-		return geocodeResolution{Clear: &clearMatch, Matches: matches}, nil
-	}
-	if confidences[0] == "exact" && !hasExactMatch(confidences[1:]) {
+	singleMatch := len(matches) == 1
+	uniqueExact := confidences[0] == "exact" && !slices.Contains(confidences[1:], "exact")
+	if singleMatch || uniqueExact {
 		clearMatch := matches[0]
 		return geocodeResolution{Clear: &clearMatch, Matches: matches}, nil
 	}
 	return geocodeResolution{Matches: matches}, nil
-}
-
-func hasExactMatch(confidences []string) bool {
-	for _, confidence := range confidences {
-		if confidence == "exact" {
-			return true
-		}
-	}
-	return false
 }

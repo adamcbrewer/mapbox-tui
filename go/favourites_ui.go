@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"image"
 	"strings"
@@ -17,9 +18,10 @@ type favouritesUI struct {
 	expected      *favourite
 	deleteButtons [2]image.Rectangle
 
-	queryInput  textinput.Model
-	searchField int // 0 = Name, 1 = Query
-	preview     string
+	queryInput         textinput.Model
+	searchField        int // 0 = Name, 1 = Query
+	preview            string
+	previewAttribution string
 
 	lookupID     uint64
 	lookupCancel context.CancelFunc
@@ -113,6 +115,9 @@ func (m *viewer) saveFavouritePrompt() tea.Cmd {
 }
 
 func (m *viewer) focusSearchFavouriteField(field int) tea.Cmd {
+	if m.favourites.searchField != field {
+		m.ui.inputID = rand.Text()
+	}
 	m.favourites.searchField = field
 	if field == 1 {
 		m.ui.search.Blur()
@@ -194,6 +199,7 @@ func (m *viewer) updateFavouritesDialog(msg tea.Msg) tea.Cmd {
 				}
 				if selected.needsLookup() {
 					m.favourites.preview = ""
+					m.favourites.previewAttribution = ""
 					cmd := m.pushDialog(dialogFavouriteSearch)
 					m.ui.search.SetValue(selected.Name)
 					m.ui.search.CursorEnd()
@@ -231,7 +237,7 @@ func (m *viewer) updateFavouriteSearchDialog(msg tea.Msg) tea.Cmd {
 		case "tab", "shift+tab", "up", "down":
 			return m.focusSearchFavouriteField(1 - m.favourites.searchField)
 		case "enter":
-			return m.commitSearchFavourite()
+			return m.commitFavourite()
 		}
 	}
 	var cmd tea.Cmd
@@ -268,47 +274,30 @@ func (m *viewer) updateFavouriteMatchesDialog(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-func (m *viewer) commitSearchFavourite() tea.Cmd {
-	query := strings.TrimSpace(m.favourites.queryInput.Value())
-	name := strings.TrimSpace(m.ui.search.Value())
-	if name == "" {
-		name = query
-	}
-	var entry favourite
-	if m.favourites.expected != nil {
-		entry = *m.favourites.expected
-		entry.Name = name
-		entry.Query = query
-	} else {
-		entry = newSearchFavourite(name, query)
-	}
-	store, err := localFavouriteStore()
-	if err == nil {
-		err = store.change(m.favourites.expected, &entry)
-	}
-	if err != nil {
-		m.ui.notice = err.Error()
-		return nil
-	}
-	cmd := m.backDialog()
-	m.ui.notice, m.ui.feedback = "", ""
-	if m.ui.dialog == dialogFavourites {
-		m.loadFavourites()
-	}
-	if m.ui.notice == "" {
-		m.ui.feedback = "Favourite saved"
-	}
-	return cmd
-}
-
 func (m *viewer) commitFavourite() tea.Cmd {
 	deleting := m.ui.dialog == dialogFavouriteDelete
 	store, err := localFavouriteStore()
 	if err == nil {
 		var replacement *favourite
-		if m.ui.dialog == dialogFavouriteName {
+		switch m.ui.dialog {
+		case dialogFavouriteName:
 			m.favourites.pending.Name = strings.TrimSpace(m.ui.search.Value())
 			replacement = &m.favourites.pending
+		case dialogFavouriteSearch:
+			query := strings.TrimSpace(m.favourites.queryInput.Value())
+			name := strings.TrimSpace(m.ui.search.Value())
+			if name == "" {
+				name = query
+			}
+			var entry favourite
+			if m.favourites.expected != nil {
+				entry = *m.favourites.expected
+				entry.Name = name
+				entry.Query = query
+			} else {
+				entry = newSearchFavourite(name, query)
+			}
+			replacement = &entry
 		}
 		err = store.change(m.favourites.expected, replacement)
 	}
@@ -414,6 +403,12 @@ func (m *viewer) favouriteSearchContent(width, height int) (string, string, stri
 			queryStyle.Render(pad(ansi.Truncate(queryLabel, width, "…"), width)),
 			m.favourites.queryInput.View(),
 		)
+	} else if height <= 1 {
+		if m.favourites.searchField == 1 {
+			rows = append(rows, m.favourites.queryInput.View())
+		} else {
+			rows = append(rows, m.ui.search.View())
+		}
 	} else {
 		rows = append(rows, m.ui.search.View(), m.favourites.queryInput.View())
 	}

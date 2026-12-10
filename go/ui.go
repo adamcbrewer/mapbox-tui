@@ -525,8 +525,10 @@ func (m *viewer) pushDialog(kind dialogKind) tea.Cmd {
 			collapsed:         m.planner.collapsed,
 			filesCollapsed:    m.ui.filesCollapsed,
 		}
-		if m.ui.dialog == dialogFavouriteName || m.ui.dialog == dialogFavouriteSearch || m.ui.dialog == dialogFavouriteDelete {
+		if m.ui.dialog == dialogFavouriteName || m.ui.dialog == dialogFavouriteSearch ||
+			m.ui.dialog == dialogFavouriteMatches || m.ui.dialog == dialogFavouriteDelete {
 			edit := m.favourites
+			edit.matches = slices.Clone(m.favourites.matches)
 			frame.favouriteEdit = &edit
 		}
 		if m.placeSearchOpen() {
@@ -602,8 +604,16 @@ func (m *viewer) backDialog() tea.Cmd {
 		m.favourites.pending = frame.favouriteEdit.pending
 		m.favourites.expected = frame.favouriteEdit.expected
 		m.favourites.preview = frame.favouriteEdit.preview
+		m.favourites.previewAttribution = frame.favouriteEdit.previewAttribution
 		m.favourites.searchField = frame.favouriteEdit.searchField
 		m.favourites.queryInput = frame.favouriteEdit.queryInput
+		if frame.kind == dialogFavouriteMatches {
+			m.favourites.matches = slices.Clone(frame.favouriteEdit.matches)
+			m.favourites.matchName = frame.favouriteEdit.matchName
+		}
+		if frame.kind == dialogFavouriteSearch {
+			command = m.focusSearchFavouriteField(frame.favouriteEdit.searchField)
+		}
 	}
 	if frame.kind == dialogThemes {
 		m.applyTheme(frame.selected)
@@ -614,6 +624,9 @@ func (m *viewer) backDialog() tea.Cmd {
 		m.ui.search.Placeholder = frame.searchPlaceholder
 		m.ui.search.SetValue(frame.searchValue)
 		m.ui.search.SetCursor(frame.searchPosition)
+		if frame.kind == dialogFavouriteSearch {
+			command = m.focusSearchFavouriteField(m.favourites.searchField)
+		}
 		if frame.kind == dialogSavedWorkspace {
 			m.ui.inputID = rand.Text()
 			switch m.savedWork.mode {

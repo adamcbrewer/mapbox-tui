@@ -44,6 +44,7 @@ func (m *viewer) openSaveSearchFavourite() tea.Cmd {
 	m.ui.feedback = ""
 	m.favourites.expected = nil
 	m.favourites.preview = suggestion.Label
+	m.favourites.previewAttribution = suggestion.Attribution
 	m.favourites.searchField = 0
 	cmd := m.pushDialog(dialogFavouriteSearch)
 	m.favourites.queryInput.SetValue(typedQuery)
