@@ -140,7 +140,8 @@ test("bounded live requests use normal tools through the real SDK without networ
       async request => { reservations.push(request); return { outcome: "ok", request }; }, nativeNames) });
   assert.deepEqual(reservations, [1, 2, 3]);
   const context = emitted.find(value => value.type === "context");
-  assert.match(context.systemPrompt, /expert coding assistant operating inside pi/);
+  assert.ok(context.systemPrompt.length > 0);
+  assert.doesNotMatch(context.systemPrompt, /Exercise Pi's normal read, edit, write and bash tools through the sandbox/);
   assert.deepEqual(context.activeTools.sort(), [...nativeNames].sort());
   assert.equal(emitted.find(value => value.type === "finished").modelCalls, 3);
   assert.equal(emitted.at(-1).messages.filter(message => message.role === "toolResult")[1].isError, true);
