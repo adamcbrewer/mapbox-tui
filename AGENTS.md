@@ -17,6 +17,6 @@ and pushing the fixes.
 
 ## Read when relevant
 
-- Go changes: [code-style skill and project exceptions](docs/GO_STYLE.md).
+- For Go work, start with [go-stack](.agents/skills/go-stack/SKILL.md). See [Go style](docs/GO_STYLE.md) for project exceptions.
 - Workspace lifecycle, selection, playback and scene changes: [architecture](docs/ARCHITECTURE.md#shared-model-and-rendering).
 - CLI/MCP contract changes: [usage](docs/USAGE.md), [agent usage](docs/AGENT_USAGE.md) and [tool schemas](shared/tools.json).
