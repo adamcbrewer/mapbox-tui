@@ -15,8 +15,18 @@ the [PR title](CONTRIBUTING.md#pull-request-titles) as `(#10)`.
 Resolve review threads after addressing the feedback, passing relevant checks
 and pushing the fixes.
 
+## Go skills
+
+Before working on any part of the codebase, load each skill that applies.
+Load both when the work covers both areas.
+
+- Load [golang-security](.agents/skills/golang-security/SKILL.md) for untrusted
+  input, credentials, private location data, file access or network requests.
+- Load [golang-concurrency](.agents/skills/golang-concurrency/SKILL.md) for
+  background work, goroutines, channels, shared state, cancellation or shutdown.
+
 ## Read when relevant
 
-- For Go work, start with [go-stack](.agents/skills/go-stack/SKILL.md). See [Go style](docs/GO_STYLE.md) for project exceptions.
+- For Go changes, follow the [project conventions](docs/GO_STYLE.md).
 - Workspace lifecycle, selection, playback and scene changes: [architecture](docs/ARCHITECTURE.md#shared-model-and-rendering).
 - CLI/MCP contract changes: [usage](docs/USAGE.md), [agent usage](docs/AGENT_USAGE.md) and [tool schemas](shared/tools.json).

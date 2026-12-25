@@ -20,4 +20,4 @@ description: Review untrusted input, credentials, file access and network reques
 - Use synthetic data and local test servers to verify rejected inputs and
   redaction. Check returned errors as well as logs.
 
-Adapted from [Samuel Berthe's Go skills](../go-stack/SETUP.md) under the [MIT licence](../LICENSE.samber).
+Adapted from [Samuel Berthe's Go skills](https://github.com/samber/cc-skills-golang/tree/8e899e20ff0cd4dc524af3993e4c62d8ee8c5717) under the [MIT licence](../LICENSE.samber).

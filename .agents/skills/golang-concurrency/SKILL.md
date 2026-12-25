@@ -19,4 +19,4 @@ description: Review Go worker lifetimes, channel ownership, shared state and can
 - Test shutdown while work is blocked and run `make race`. Check worker exit
   separately because a clean race run cannot rule out leaked goroutines.
 
-Adapted from [Samuel Berthe's Go skills](../go-stack/SETUP.md) under the [MIT licence](../LICENSE.samber).
+Adapted from [Samuel Berthe's Go skills](https://github.com/samber/cc-skills-golang/tree/8e899e20ff0cd4dc524af3993e4c62d8ee8c5717) under the [MIT licence](../LICENSE.samber).
